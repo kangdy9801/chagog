@@ -167,7 +167,7 @@
   function transferNet(data, key, account) {
     return (data.budgetTransfers?.[key] || []).reduce((v, t) => v + (t.to === account ? t.amount : 0) - (t.from === account ? t.amount : 0), 0);
   }
-  const api = { version: '2026.11.23-3', SPENDING_DEFAULTS, SPENDING_CATEGORIES, spendingCategory, spendingBudgetsFor, spendingReport, net, period, periodRange, defaultStart, addMonths, addDays, isDate,
+  const api = { version: '2026.12.09-1', SPENDING_DEFAULTS, SPENDING_CATEGORIES, spendingCategory, spendingBudgetsFor, spendingReport, net, period, periodRange, defaultStart, addMonths, addDays, isDate,
     sum, special, stats, budgetStats, budgetIncome, directIncomeAccount, fixedFor, fixedSource, budgetsFor, depositsFor, shiftDate, transferNet };
   if (typeof module !== 'undefined') module.exports = api; else root.Ledger = api;
 })(typeof window !== 'undefined' ? window : globalThis);

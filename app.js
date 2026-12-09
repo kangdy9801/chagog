@@ -1,4 +1,4 @@
-const APP_VERSION = '2026.11.23-3';   // core.js · importer.js 와 같은 값이어야 함
+const APP_VERSION = '2026.12.09-1';   // core.js · importer.js 와 같은 값이어야 함
 const $ = id => document.getElementById(id);
 const { net, period, periodRange, addDays, isDate, sum, stats, budgetStats, budgetIncome, directIncomeAccount, fixedFor, fixedSource, budgetsFor, transferNet, SPENDING_CATEGORIES, spendingCategory, spendingBudgetsFor, spendingReport } = Ledger;
 const blank = () => ({ version: 1, transactions: [], fixed: [], income: [], budgets: {}, categoryBudgets: {}, spendingBudgets: {}, fixedMonths: {}, notes: {}, periodStarts: {}, budgetTransfers: {}, cycleDay: 21 });
@@ -69,6 +69,23 @@ const incomplete = t => !t.category || !t.detail || t.amount == null || !t.card 
 
 $('month').value = nowKey();
 $('basis').value = data.cycleDay || 21;
+
+// ---------- 글자 크기 조절 (기기마다 따로 저장) ----------
+const FONT_KEY = 'chagog-font-scale', FONT_MIN = 70, FONT_MAX = 130, FONT_STEP = 5;
+let fontScale = 100;
+try { const v = Number(window.localStorage?.getItem(FONT_KEY)); if (v >= FONT_MIN && v <= FONT_MAX) fontScale = v; } catch {}
+function applyFontScale(v) {
+  fontScale = Math.min(FONT_MAX, Math.max(FONT_MIN, Math.round(v / FONT_STEP) * FONT_STEP));
+  document.documentElement?.style.setProperty('--fs', String(fontScale / 100));
+  if ($('fontValue')) $('fontValue').textContent = `${fontScale}%`;
+  if ($('fontDown')) $('fontDown').disabled = fontScale <= FONT_MIN;
+  if ($('fontUp')) $('fontUp').disabled = fontScale >= FONT_MAX;
+  try { window.localStorage?.setItem(FONT_KEY, String(fontScale)); } catch {}
+}
+$('fontDown').onclick = () => applyFontScale(fontScale - FONT_STEP);
+$('fontUp').onclick = () => applyFontScale(fontScale + FONT_STEP);
+$('fontReset').onclick = () => applyFontScale(100);
+applyFontScale(fontScale);
 
 function toast(t) { $('toast').textContent = t; $('toast').style.display = 'block'; setTimeout(() => { $('toast').style.display = 'none'; }, 2500); }
 function save() { return window.CloudLedger?.save() || false; }
@@ -321,7 +338,7 @@ function renderList(s, nav) {
       + (extraActive() || filter || search ? `<button data-action="reset-filters">필터 초기화</button>` : '') + `</div>`;
   }
   html += panel(nav[2] + ' 내역', filterBar + table(head, body, 'ledger-table'),
-    tab === 'fixed' ? `현재 조회 ${rows.length}건 · ${won(sum(rows))} · ↻ 표시는 지난달에서 자동 적용된 항목이에요.` : '* 원본 날짜가 없는 항목은 해당 시트 시작일로 배정했습니다.', `<button data-action="import-rows">📋 엑셀 가져오기</button>`);
+    tab === 'fixed' ? `현재 조회 ${rows.length}건 · ${won(sum(rows))} · ↻ 표시는 지난달에서 자동 적용된 항목이에요.` : '* 원본 날짜가 없는 항목은 해당 시트 시작일로 배정했습니다.', `${tab === 'income' ? '' : '<button data-action="export-month">⬇ 이 달 엑셀 다운로드</button> '}<button data-action="import-rows">📋 엑셀 가져오기</button>`);
   return html;
 }
 
@@ -593,15 +610,18 @@ function openForm(id = null, type = tab, prefill = {}) {
   row = row || { ...prefill };
   const tx = type === 'transactions';
   $('dialogTitle').textContent = (id ? '수정' : '추가') + ' · ' + ({ transactions: '변동지출', fixed: '고정지출', income: '수입', cards: '계좌 예산' }[type]);
-  // 변동지출을 새로 추가할 때는 날짜 기본값이 오늘
+  // 새로 추가할 때는 날짜 기본값이 오늘(변동지출·수입·고정지출 공통)
+  // 고정지출은 선택한 기간 안의 날짜만 저장할 수 있어서, 오늘이 기간 밖이면 기간 시작일을 넣음
   // 변동지출은 날짜 외에 모두 비워 둘 수 있음(NA) → 나중에 수정해서 채우기
+  const today = todayStr(), { start: periodStart, end: periodEnd } = bounds(key());
+  const defaultDate = type === 'fixed' && (today < periodStart || today > periodEnd) ? periodStart : today;
   const f = (name, label, t = 'text', v = '', { list = '', required = false, placeholder = '' } = {}) =>
     `<label>${label}<input name="${name}" type="${t}" value="${esc(v)}" ${required ? 'required' : ''} ${t === 'number' ? 'min="0" step="1"' : ''} ${list ? `list="${list}"` : ''} ${placeholder ? `placeholder="${placeholder}"` : ''}></label>`;
   const opt = { placeholder: tx ? 'NA (나중에 입력)' : '' };
   let fields = '';
   if (type === 'cards') fields = f('account', '계좌명', 'text', row.account || '', { required: true }) + f('amount', '배정 예산', 'number', row.amount ?? 0, { required: true });
   else {
-    fields = f('date', '날짜', 'date', row.date || (tx ? todayStr() : bounds(key()).start), { required: true })
+    fields = f('date', '날짜', 'date', row.date || defaultDate, { required: true })
       + f('category', '구분', 'text', row.category || '', { list: 'categories', required: !tx, ...opt })
       + f('detail', '세부 내역', 'text', row.detail || '', opt)
       + f('amount', tx ? '결제 금액' : '금액', 'number', id ? (row.amount ?? '') : (tx ? '' : 0), { required: !tx, ...opt });
@@ -754,6 +774,7 @@ $('content').onclick = e => {
     if (from) { data.budgets[key()] = JSON.parse(JSON.stringify(data.budgets[from])); save(); render(); toast(`${monthLabel(from)} 예산을 가져왔어요. 이 달에서 고치면 이 달부터 적용돼요.`); }
   }
   if (b.dataset.action === 'import-rows') window.ChagogImport?.open(tab);
+  if (b.dataset.action === 'export-month') exportMonth();
   if (b.dataset.action === 'reset-filters') { search = ''; filter = ''; extra = noExtra(); render(); }
   if (b.dataset.action === 'import') $('file').click();
 };
@@ -807,6 +828,60 @@ $('backup').onclick = () => {
   toast('백업을 다운로드했습니다.');
 };
 $('restore').onclick = () => $('file').click();
+
+// ---------- 월별 지출 내역 엑셀 다운로드 ----------
+/** 선택한 달(집계 기간)의 변동지출·고정지출·요약을 표 데이터로 만든다. */
+function monthExportRows(k = key()) {
+  const s = monthStats(k), { start, end } = bounds(k);
+  const byDate = (a, b) => a.date.localeCompare(b.date);
+  const amt = v => (v == null || v === '' ? '' : Number(v));
+  const tx = [['날짜', '구분', '지출 내역', '결제 금액', '할인 및 엔빵', '실지출', '카드', '계좌', '비고'],
+    ...[...s.tx].sort(byDate).map(t => [t.date, t.category || '', t.detail || '', amt(t.amount), Number(t.discount || 0),
+      t.amount == null ? '' : net(t), t.card || '', t.account || '', t.note || '']),
+    ['합계', '', `${s.tx.length}건`, sum(s.tx, t => Number(t.amount || 0)), sum(s.tx, t => Number(t.discount || 0)), sum(s.tx), '', '', '']];
+  const fixed = [['날짜', '구분', '내역', '금액', '결제수단', '비고'],
+    ...[...s.fixed].sort(byDate).map(t => [t.date, t.category || '', t.detail || '', amt(t.amount), t.card || '', t.note || '']),
+    ['합계', '', `${s.fixed.length}건`, sum(s.fixed), '', '']];
+  const summary = [['차곡 · 월별 지출 내역'], ['가계부 월', monthLabel(k)], ['집계 기간', `${start} ~ ${end}`], [],
+    ['항목', '금액'], ['변동지출 (실지출)', s.variable], ['고정지출', s.fixedTotal], ['지출 합계', s.variable + s.fixedTotal], ['수입', s.incomeTotal],
+    [], ['변동지출 분류', '실지출', '건수'],
+    ...groups(s.tx).map(([c, n]) => [c, n, s.tx.filter(t => (t.category || 'NA') === c).length])];
+  return { tx, fixed, summary };
+}
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+async function exportMonth() {
+  const k = key(), rows = monthExportRows(k), base = `차곡-지출내역-${k.slice(0, 4)}년${Number(k.slice(5))}월`;
+  try {
+    const XLSX = await window.ChagogImport.loadXLSX();
+    const sheet = (aoa, widths, moneyCols) => {
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws['!cols'] = widths.map(wch => ({ wch }));
+      for (let r = 0; r < aoa.length; r++) for (const c of moneyCols) {
+        const cell = ws[XLSX.utils.encode_cell({ r, c })];
+        if (cell && cell.t === 'n') cell.z = '#,##0';
+      }
+      return ws;
+    };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, sheet(rows.summary, [20, 24, 8], [1]), '요약');
+    XLSX.utils.book_append_sheet(wb, sheet(rows.tx, [12, 10, 22, 12, 12, 12, 10, 10, 24], [3, 4, 5]), '변동지출');
+    XLSX.utils.book_append_sheet(wb, sheet(rows.fixed, [12, 10, 22, 12, 12, 24], [3]), '고정지출');
+    XLSX.writeFile(wb, `${base}.xlsx`);
+    toast(`${monthLabel(k)} 지출 내역을 엑셀로 내려받았어요.`);
+  } catch (err) {
+    // 엑셀 도구를 못 불러오면(인터넷 끊김 등) 엑셀에서 열리는 CSV로 대신 내려받음
+    console.error(err);
+    const csvCell = v => { const t = String(v ?? ''); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+    const lines = [...rows.summary, [], ['[변동지출]'], ...rows.tx, [], ['[고정지출]'], ...rows.fixed].map(r => r.map(csvCell).join(','));
+    downloadBlob(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }), `${base}.csv`);
+    toast('엑셀 도구를 불러오지 못해 CSV(엑셀에서 열림)로 내려받았어요.');
+  }
+}
+$('exportMonth').onclick = exportMonth;
 
 function validate(d) {
   if (d.version !== 1 || ![1, 21].includes(d.cycleDay) || !d.budgets || typeof d.budgets !== 'object' || Array.isArray(d.budgets) || !d.categoryBudgets || typeof d.categoryBudgets !== 'object') throw Error('지원하지 않는 백업 형식입니다.');
@@ -893,6 +968,8 @@ window.LedgerApp = {
   // 엑셀 가져오기(importer.js)용
   context: () => ({ key: key(), day: day(), start: bounds(key()).start, end: bounds(key()).end }),
   existing: type => JSON.parse(JSON.stringify(data[type] || [])),
+  // 월별 엑셀 다운로드에 들어가는 표 데이터(테스트·확인용)
+  exportRows: k => monthExportRows(k),
   importRows(type, rows) {
     const next = JSON.parse(JSON.stringify(data));
     next[type].push(...rows.map(r => ({ ...r, id: uid() })));
