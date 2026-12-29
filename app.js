@@ -335,7 +335,7 @@ function renderList(s, nav) {
       + `<label>날짜<input type="date" data-extra="from" value="${esc(extra.from)}" min="${start}" max="${end}" aria-label="시작 날짜"><span>~</span><input type="date" data-extra="to" value="${esc(extra.to)}" min="${start}" max="${end}" aria-label="끝 날짜"></label>`
       + `<label>실지출<input type="number" min="0" step="1000" data-extra="min" value="${esc(extra.min)}" placeholder="최소" aria-label="최소 실지출"><span>~</span><input type="number" min="0" step="1000" data-extra="max" value="${esc(extra.max)}" placeholder="최대" aria-label="최대 실지출"></label>`
       + `<select data-extra="sort" aria-label="정렬">${Object.entries(SORTS).map(([k, [label]]) => `<option value="${k}" ${extra.sort === k ? 'selected' : ''}>${label}</option>`).join('')}</select>`
-      + (extraActive() || filter || search ? `<button data-action="reset-filters">필터 초기화</button>` : '') + `</div>`;
+      + `<button data-action="reset-filters"${extraActive() || filter || search ? '' : ' hidden'}>필터 초기화</button>` + `</div>`;
   }
   html += panel(nav[2] + ' 내역', filterBar + table(head, body, 'ledger-table'),
     tab === 'fixed' ? `현재 조회 ${rows.length}건 · ${won(sum(rows))} · ↻ 표시는 지난달에서 자동 적용된 항목이에요.` : '* 원본 날짜가 없는 항목은 해당 시트 시작일로 배정했습니다.', `${tab === 'income' ? '' : '<button data-action="export-month">⬇ 이 달 엑셀 다운로드</button> '}<button data-action="import-rows">📋 엑셀 가져오기</button>`);
@@ -778,14 +778,28 @@ $('content').onclick = e => {
   if (b.dataset.action === 'reset-filters') { search = ''; filter = ''; extra = noExtra(); render(); }
   if (b.dataset.action === 'import') $('file').click();
 };
+// 검색 중에 화면 전체를 다시 그리면 입력창이 새로 만들어져 한글 조합이 끊긴다(ㅅㅣㄱㅂㅣ).
+// 그래서 입력창은 건드리지 않고 결과 부분만 바꾼다.
+function refreshResults(selectors) {
+  if (!document.createElement) return render(); // 화면이 없는 테스트 환경
+  const next = document.createElement('template');
+  const s = monthStats(key());
+  next.innerHTML = tab === 'details' ? renderDetails(s) : renderList(s, navs.find(n => n[0] === tab));
+  for (const selector of selectors) {
+    const from = next.content.querySelector(selector), to = $('content').querySelector(selector);
+    if (from && to) to.innerHTML = from.innerHTML;
+  }
+}
 $('content').oninput = e => {
-  if (e.target.id === 'search') { const pos = e.target.selectionStart; search = e.target.value; render(); $('search').focus(); $('search').setSelectionRange(pos, pos); }
+  if (e.target.id === 'search') {
+    search = e.target.value;
+    refreshResults(['.cards', '.ledger-table tbody', '.panel-head p']);
+    const reset = $('content').querySelector('[data-action="reset-filters"]');
+    if (reset) reset.hidden = !(extraActive() || filter || search);
+  }
   if (e.target.id === 'spendingSearch') {
-    const pos = e.target.selectionStart;
     spendingFilter.query = e.target.value;
-    render();
-    $('spendingSearch').focus();
-    $('spendingSearch').setSelectionRange(pos, pos);
+    refreshResults(['.spending-list', '.spending-breakdown .panel-head p']);
   }
 };
 $('content').onchange = e => {
@@ -950,7 +964,10 @@ $('file').onchange = async e => {
   const f = e.target.files[0];
   if (!f) return;
   try {
-    const d = validate(JSON.parse(await f.text()));
+    let text = await f.text();
+    // 전체 백업(HTML) 파일이면 안에 담긴 원본 데이터를 꺼낸다
+    if (/\.html?$/i.test(f.name || '')) text = text.match(/<script type="application\/json" id="chagog-data">([\s\S]*?)<\/script>/)?.[1] || '';
+    const d = validate(JSON.parse(text));
     if ((data.transactions.length || data.fixed.length || data.income.length) && !confirm('현재 데이터를 백업 파일 내용으로 교체할까요? 먼저 데이터 백업을 권장합니다.')) return;
     data = d;
     $('basis').value = data.cycleDay;

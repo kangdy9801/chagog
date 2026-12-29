@@ -204,3 +204,6 @@ footer{font-size:calc(12px*var(--fs,1))}
 .font-size-ctrl{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:10px}.font-size-ctrl span{flex-basis:100%;white-space:nowrap}
 .aside-bottom .font-size-ctrl button{flex:1;width:auto;margin:0;padding:5px 4px;text-align:center;white-space:nowrap}#fontReset{flex:1.3!important;font-variant-numeric:tabular-nums}#fontReset output{font-weight:700;color:var(--green)}
 @media(max-width:700px){.aside-bottom{flex-wrap:wrap}.font-size-ctrl{margin-bottom:0;flex-basis:100%;flex-wrap:nowrap}.font-size-ctrl span{flex-basis:auto;display:inline!important}.aside-bottom .font-size-ctrl button{flex:none;padding:5px 10px}#fontReset{flex:none!important;min-width:64px}}
+
+/* 화면이 낮아도 왼쪽 메뉴 아래 버튼까지 스크롤되도록 */
+aside{overflow-y:auto}.aside-bottom{flex-wrap:wrap}
