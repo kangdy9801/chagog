@@ -8,7 +8,19 @@
   const SPENDING_DEFAULTS = Object.freeze({ 데이트: 200000, 교통: 200000, 생활비: 300000,
     통신비: 50000, 운동: 150000, 회사: 250000, '그 외': 150000 });
   const SPENDING_CATEGORIES = Object.keys(SPENDING_DEFAULTS);
-  function spendingCategory(t) {
+  // 세부 지출 항목. 사용자가 바꾸기 전에는 기본 7개, 바꾸면 data.spendingItems에 저장된다.
+  // match = 이 항목으로 함께 모으는 예전 이름(이름을 바꿔도 기존 거래가 따라옴)
+  const DEFAULT_ITEMS = Object.freeze(SPENDING_CATEGORIES.map((name, i) =>
+    ({ id: `s${i}`, name, match: [name], budget: SPENDING_DEFAULTS[name] })));
+  const spendingItems = data => data?.spendingItems || DEFAULT_ITEMS;
+  function spendingCategory(t, items = DEFAULT_ITEMS) {
+    const raw = String(t.category || '').trim();
+    if (items.some(i => i.name === raw)) return raw;
+    const base = defaultCategory(t);
+    const found = items.find(i => i.match.includes(raw)) || items.find(i => i.match.includes(base));
+    return found ? found.name : '그 외';
+  }
+  function defaultCategory(t) {
     const category = String(t.category || '').trim(), detail = String(t.detail || '').trim();
     if (category === '데이터' || category === '데이트') return '데이트';
     if (category === '교통') return '교통';
@@ -21,24 +33,23 @@
   }
   // 이전 배포본에서 '데이터'로 저장된 사용자의 예산을 읽을 때만 '데이트'로 매핑한다.
   // 실제 저장된 월별 예산과 거래 기록은 변경하지 않아 기존 백업을 보존한다.
-  function normalizeSpendingBudget(saved = {}) {
-    const map = { ...SPENDING_DEFAULTS, ...saved };
-    if (!Object.prototype.hasOwnProperty.call(saved, '데이트')
-      && Object.prototype.hasOwnProperty.call(saved, '데이터')) map.데이트 = saved.데이터;
-    delete map.데이터;
-    return map;
+  function normalizeSpendingBudget(saved = {}, items = DEFAULT_ITEMS) {
+    const has = name => Object.prototype.hasOwnProperty.call(saved, name);
+    const date = items.find(i => i.match.includes('데이트'))?.name;
+    return Object.fromEntries(items.map(i => [i.name,
+      has(i.name) ? saved[i.name] : i.name === date && has('데이터') ? saved.데이터 : i.budget]));
   }
   function spendingBudgetsFor(data, key) {
     const all = data.spendingBudgets || {};
     if (Object.prototype.hasOwnProperty.call(all, key))
-      return { map: normalizeSpendingBudget(all[key]), own: true, from: key };
+      return { map: normalizeSpendingBudget(all[key], spendingItems(data)), own: true, from: key };
     let from = null;
     for (const k of Object.keys(all)) if (k < key && (!from || k > from)) from = k;
-    return { map: normalizeSpendingBudget(from ? all[from] : {}), own: false, from };
+    return { map: normalizeSpendingBudget(from ? all[from] : {}, spendingItems(data)), own: false, from };
   }
-  function spendingReport(rows, budgets) {
-    const categories = SPENDING_CATEGORIES.map(category => {
-      const transactions = rows.filter(t => spendingCategory(t) === category);
+  function spendingReport(rows, budgets, items = DEFAULT_ITEMS) {
+    const categories = items.map(({ name: category }) => {
+      const transactions = rows.filter(t => spendingCategory(t, items) === category);
       const spent = sum(transactions), budget = Number(budgets[category] || 0);
       const rate = budget ? spent / budget * 100 : spent ? Infinity : 0;
       const status = !spent ? 'unused' : spent > budget ? 'over' : rate >= 80 ? 'warn' : 'ok';
@@ -167,7 +178,7 @@
   function transferNet(data, key, account) {
     return (data.budgetTransfers?.[key] || []).reduce((v, t) => v + (t.to === account ? t.amount : 0) - (t.from === account ? t.amount : 0), 0);
   }
-  const api = { version: '2026.12.09-1', SPENDING_DEFAULTS, SPENDING_CATEGORIES, spendingCategory, spendingBudgetsFor, spendingReport, net, period, periodRange, defaultStart, addMonths, addDays, isDate,
+  const api = { version: '2026.12.29-1', SPENDING_DEFAULTS, SPENDING_CATEGORIES, spendingItems, spendingCategory, spendingBudgetsFor, spendingReport, net, period, periodRange, defaultStart, addMonths, addDays, isDate,
     sum, special, stats, budgetStats, budgetIncome, directIncomeAccount, fixedFor, fixedSource, budgetsFor, depositsFor, shiftDate, transferNet };
   if (typeof module !== 'undefined') module.exports = api; else root.Ledger = api;
 })(typeof window !== 'undefined' ? window : globalThis);

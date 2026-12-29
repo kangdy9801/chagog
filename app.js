@@ -1,6 +1,7 @@
-const APP_VERSION = '2026.12.09-1';   // core.js · importer.js 와 같은 값이어야 함
+const APP_VERSION = '2026.12.29-1';   // core.js · importer.js 와 같은 값이어야 함
 const $ = id => document.getElementById(id);
-const { net, period, periodRange, addDays, isDate, sum, stats, budgetStats, budgetIncome, directIncomeAccount, fixedFor, fixedSource, budgetsFor, transferNet, SPENDING_CATEGORIES, spendingCategory, spendingBudgetsFor, spendingReport } = Ledger;
+const { net, period, periodRange, addDays, isDate, sum, stats, budgetStats, budgetIncome, directIncomeAccount, fixedFor, fixedSource, budgetsFor, transferNet, SPENDING_CATEGORIES, spendingCategory, spendingBudgetsFor, spendingReport, spendingItems } = Ledger;
+const itemNames = () => spendingItems(data).map(i => i.name);
 const blank = () => ({ version: 1, transactions: [], fixed: [], income: [], budgets: {}, categoryBudgets: {}, spendingBudgets: {}, fixedMonths: {}, notes: {}, periodStarts: {}, budgetTransfers: {}, cycleDay: 21 });
 let data = blank(), tab = 'dashboard', mode = 'month', search = '', filter = '', editing = null;
 // 변동지출 내역 추가 필터 (카드 · 계좌 · 날짜 범위 · 금액 범위 · 정렬)
@@ -178,7 +179,7 @@ function periodPace(k) {
 /** 분류별 예산: 세부 지출 내역과 같은 7개 변동지출 예산 및 분류 규칙 사용. */
 function categoryHealth(k) {
   const st = monthStats(k), budget = spendingBudgetsFor(data, k).map, { pace } = periodPace(k);
-  const report = spendingReport(st.tx, budget);
+  const report = spendingReport(st.tx, budget, spendingItems(data));
   return report.categories.map(x => {
     const ratio = x.budget ? x.spent / x.budget : null;
     let status = 'ok';
@@ -430,7 +431,7 @@ function spendingDetailRows(item, query = '') {
   const chips = [...byDetail.entries()].sort((a, b) => b[1] - a[1])
     .map(([label, amount]) => `<span class="spending-chip">${esc(label)} <b>${won(amount)}</b></span>`).join('');
   const transactions = [...rows].sort((a, b) => b.date.localeCompare(a.date) || String(a.id).localeCompare(String(b.id)));
-  const trs = transactions.map(t => `<tr><td>${esc(t.date)}</td><td><b>${t.detail ? esc(t.detail) : NA}</b>${t.category && spendingCategory(t) !== t.category ? `<small>원래 분류: ${esc(t.category)}</small>` : ''}</td>`
+  const trs = transactions.map(t => `<tr><td>${esc(t.date)}</td><td><b>${t.detail ? esc(t.detail) : NA}</b>${t.category && spendingCategory(t, spendingItems(data)) !== t.category ? `<small>원래 분류: ${esc(t.category)}</small>` : ''}</td>`
     + `<td>${t.note ? esc(t.note) : '<span class="muted">—</span>'}</td>`
     + `<td>${t.card ? esc(t.card) : NA}<small>${t.account ? esc(t.account) : '계좌 미입력'}</small></td>`
     + `<td class="spending-cell-amount">${t.amount == null ? NA : `<strong>${won(net(t))}</strong>${t.discount ? `<small>할인·엔빵 ${won(t.discount)}</small>` : ''}`}</td>`
@@ -456,7 +457,7 @@ function spendingItem(item) {
     + spendingDetailRows(item, spendingFilter.query) + `</details>`;
 }
 function renderDetails(s) {
-  const info = spendingBudgetsFor(data, key()), report = spendingReport(s.tx, info.map), filter = spendingFilter;
+  const info = spendingBudgetsFor(data, key()), report = spendingReport(s.tx, info.map, spendingItems(data)), filter = spendingFilter;
   const totalPct = report.budget ? `${Math.round(report.rate)}%` : report.spent ? '예산 0원' : '0%';
   const totalLeft = report.remaining < 0 ? `초과 ${won(-report.remaining)}` : `잔여 ${won(report.remaining)}`;
   const source = info.own ? '이 기간에 직접 저장한 예산' : info.from ? `${monthLabel(info.from)} 예산을 이어받아 적용 중` : '기본 예산 적용 중';
@@ -470,15 +471,15 @@ function renderDetails(s) {
   if (filter.sort !== 'original') {
     const sorters = { spent: (a, b) => b.spent - a.spent, remaining: (a, b) => a.remaining - b.remaining,
       usage: (a, b) => b.rate - a.rate };
-    visible = visible.sort((a, b) => sorters[filter.sort](a, b) || SPENDING_CATEGORIES.indexOf(a.category) - SPENDING_CATEGORIES.indexOf(b.category));
+    visible = visible.sort((a, b) => sorters[filter.sort](a, b) || itemNames().indexOf(a.category) - itemNames().indexOf(b.category));
   }
   const progress = report.budget ? Math.min(100, Math.max(0, report.rate)) : report.spent ? 100 : 0;
   return `<section class="panel spending-overview"><div class="panel-head"><div><h2>변동지출 예산 한눈에 보기</h2><p>${range(key())} · ${source}</p></div><button type="button" class="primary" data-action="spending-budget">✎ 예산 편집</button></div>`
     + `<div class="spending-metrics"><div><span>이번 기간 총예산</span><strong>${won(report.budget)}</strong></div><div><span>실제 변동지출</span><strong>${won(report.spent)}</strong></div><div class="${report.remaining < 0 ? 'negative' : ''}"><span>${report.remaining < 0 ? '예산 초과' : '남은 예산'}</span><strong>${won(Math.abs(report.remaining))}</strong></div><div><span>예산 사용률</span><strong>${totalPct}</strong></div></div>`
     + `<div class="spending-overall"><div><span>전체 예산 진행률</span><b>${totalLeft}</b></div><div class="spending-track"><i class="${report.remaining < 0 ? 'over' : ''}" style="width:${progress}%"></i></div></div>`
-    + `<p class="spending-note">변동지출에 등록된 거래의 <b>실지출(결제 금액 − 할인·엔빵)</b>을 자동 합산합니다. 고정지출은 제외하며 계좌 ‘기타’ 지출도 포함합니다. 이전 버전의 ‘데이터’ 기록도 ‘데이트’에 합산하며, ‘생활’은 ‘생활비’, 생활 내 운동 항목은 ‘운동’으로 묶고 나머지는 ‘그 외’에 표시합니다.</p></section>`
+    + `<p class="spending-note">변동지출에 등록된 거래의 <b>실지출(결제 금액 − 할인·엔빵)</b>을 자동 합산합니다. 고정지출은 제외하며 계좌 ‘기타’ 지출도 포함합니다. 항목 이름은 <b>✎ 예산 편집</b>에서 바꾸거나 추가·삭제할 수 있고, 어느 항목에도 없는 기록은 ‘그 외’에 표시합니다.</p></section>`
     + `<section class="panel spending-breakdown"><div class="panel-head"><div><h2>항목별 예산 비교</h2><p>접힌 항목을 누르면 세부 사용 내역이 표로 열립니다. · ${visible.length}/${report.categories.length}개 항목 표시</p></div><div class="spending-quick-actions"><button type="button" data-action="spending-expand">모두 펼치기</button><button type="button" data-action="spending-collapse">모두 접기</button></div></div>`
-    + `<div class="spending-filters">${select('spendingCategoryFilter', '분류', [['', '전체 분류'], ...SPENDING_CATEGORIES.map(c => [c, c])], filter.category)}`
+    + `<div class="spending-filters">${select('spendingCategoryFilter', '분류', [['', '전체 분류'], ...itemNames().map(c => [c, c])], filter.category)}`
     + `${select('spendingStatusFilter', '상태', statusOpts, filter.status)}${select('spendingSort', '정렬', sortOpts, filter.sort)}`
     + `<label class="spending-search">세부 내역 검색<input type="search" id="spendingSearch" value="${esc(filter.query)}" placeholder="예: 식비, 카드, 메모" aria-label="세부 내역 검색"></label>`
     + `<button type="button" data-action="spending-reset">초기화</button></div>`
@@ -572,8 +573,11 @@ function openSpendingBudgetForm() {
   editing = { id: null, type: 'spending-budget' };
   const budget = spendingBudgetsFor(data, key());
   $('dialogTitle').textContent = `변동지출 예산 편집 · ${monthLabel(key())}`;
-  $('fields').innerHTML = SPENDING_CATEGORIES.map(c => `<label>${esc(c)} (원)<input name="spend:${esc(c)}" type="number" min="0" step="1" required value="${Number(budget.map[c] || 0)}"></label>`).join('')
-    + `<p class="muted wide">7개 항목의 예산을 수정할 수 있어요. 저장한 값은 선택한 기간부터 이후 기간에 적용되고, 이전 기간의 예산은 유지됩니다. <b>카드·계좌 예산과는 별도</b>입니다.</p>`;
+  const field = (label, name, type, value, extra = '') => `<label>${label}<input name="${esc(name)}" type="${type}" value="${esc(value)}" ${type === 'number' ? 'min="0" step="1"' : 'maxlength="20"'} ${extra}></label>`;
+  $('fields').innerHTML = spendingItems(data).map(i => field('항목 이름', `name:${i.id}`, 'text', i.name, i.name === '그 외' ? 'readonly' : '')
+      + field(`${esc(i.name)} 예산 (원)`, `spend:${i.name}`, 'number', Number(budget.map[i.name] || 0), 'required')).join('')
+    + [1, 2].map(n => field('새 항목 이름 (선택)', `newName${n}`, 'text', '') + field('새 항목 예산 (원)', `newAmount${n}`, 'number', '')).join('')
+    + `<p class="muted wide">이름을 고치면 기존 기록도 새 이름으로 모이고, 이름을 비우면 항목이 삭제돼요(기록은 ‘그 외’로 이동). <b>이름·추가·삭제는 모든 기간</b>에, <b>예산 금액은 선택한 기간부터</b> 적용돼요. 새 항목은 한 번에 2개까지 추가할 수 있어요.</p>`;
   $('formError').textContent = '';
   $('dialog').showModal();
 }
@@ -631,7 +635,7 @@ function openForm(id = null, type = tab, prefill = {}) {
     if (type === 'income') fields += f('account', '입금 계좌 (급여 외 수입·이월은 해당 계좌 예산에 추가)', 'text', row.account || '', { list: 'incomeAccounts' });
     fields += f('note', '비고', 'text', row.note || '');
   }
-  const cats = type === 'cards' ? [] : [...new Set([...SUGGEST[type], ...data[type].map(t => t.category).filter(Boolean)])];
+  const cats = type === 'cards' ? [] : [...new Set([...(type === 'transactions' && data.spendingItems ? [...itemNames(), '생활', '통신', '이벤트', '이월', '기타'] : SUGGEST[type]), ...data[type].map(t => t.category).filter(Boolean)])];
   fields += `<datalist id="categories">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist><datalist id="incomeAccounts">${[...new Set([...budgetsFor(data, key()).list.map(b => b.account), ...data.income.map(t => t.account).filter(Boolean), ...(data.budgetTransfers?.[key()] || []).flatMap(t => [t.from, t.to]), SIDE_ACCOUNT])].map(a => `<option value="${esc(a)}">`).join('')}</datalist><datalist id="accounts">${[...new Set([...budgetsFor(data, key()).list.map(b => b.account), SIDE_ACCOUNT])].map(a => `<option value="${esc(a)}">`).join('')}</datalist><datalist id="cardsList">${[...new Set(data.transactions.map(t => t.card).filter(Boolean))].map(c => `<option value="${esc(c)}">`).join('')}</datalist>`;
   $('fields').innerHTML = fields;
   $('formError').textContent = '';
@@ -678,14 +682,44 @@ $('form').onsubmit = e => {
     return;
   }
   if (type === 'spending-budget') {
-    const current = spendingBudgetsFor(data, key()).map, next = {};
-    for (const category of SPENDING_CATEGORIES) {
-      const raw = values[`spend:${category}`], amount = raw == null ? current[category] : Number(raw);
-      if (raw === '' || !Number.isSafeInteger(amount) || amount < 0)
-        return void ($('formError').textContent = '예산은 0원 이상의 정수로 입력해 주세요.');
-      next[category] = amount;
+    const current = spendingBudgetsFor(data, key()).map, next = {}, items = [], removed = [], renamed = new Map();
+    const fail = message => void ($('formError').textContent = message);
+    const RESERVED = ['그 외', '기타', '이월', '적금', '데이터'];
+    const amountOf = (raw, fallback) => raw == null ? fallback : raw === '' ? NaN : Number(raw);
+    for (const item of spendingItems(data)) {
+      const fixedName = item.name === '그 외';
+      const name = fixedName ? item.name : String(values[`name:${item.id}`] ?? item.name).trim();
+      if (!name) { removed.push(item.name); continue; }
+      if (name !== item.name && RESERVED.includes(name)) return fail(`‘${name}’은 항목 이름으로 쓸 수 없어요.`);
+      const amount = amountOf(values[`spend:${item.name}`], current[item.name]);
+      if (!Number.isSafeInteger(amount) || amount < 0) return fail('예산은 0원 이상의 정수로 입력해 주세요.');
+      if (name !== item.name) renamed.set(item.name, name);
+      items.push({ ...item, name, match: [...new Set([...item.match, item.name, name])] });
+      next[name] = amount;
     }
+    for (const n of [1, 2]) {
+      const name = String(values[`newName${n}`] ?? '').trim(), amount = Number(values[`newAmount${n}`] || 0);
+      if (!name) continue;
+      if (RESERVED.includes(name)) return fail(`‘${name}’은 항목 이름으로 쓸 수 없어요.`);
+      if (!Number.isSafeInteger(amount) || amount < 0) return fail('예산은 0원 이상의 정수로 입력해 주세요.');
+      // '그 외'는 항상 맨 아래
+      items.splice(items.length - 1, 0, { id: uid(), name, match: [name], budget: 0 });
+      next[name] = amount;
+    }
+    if (new Set(items.map(i => i.name)).size !== items.length) return fail('항목 이름이 서로 겹쳐요.');
+    const changed = removed.length || renamed.size || items.length !== spendingItems(data).length;
+    if (removed.length && !confirm(`‘${removed.join(', ')}’ 항목을 삭제할까요? 거래 기록은 지워지지 않아요.`)) return;
     data.spendingBudgets ??= {};
+    if (changed) {
+      // 다른 기간에 저장해 둔 예산도 새 이름으로 옮김
+      for (const [period, saved] of Object.entries(data.spendingBudgets)) {
+        const moved = {};
+        for (const [name, amount] of Object.entries(saved)) if (!removed.includes(name)) moved[renamed.get(name) || name] = amount;
+        data.spendingBudgets[period] = moved;
+      }
+      data.spendingItems = items;
+      spendingFilter = SPENDING_FILTER_DEFAULT();
+    }
     data.spendingBudgets[key()] = next;
     save(); $('dialog').close(); render(); toast('변동지출 예산을 저장했어요. 다음 기간에도 이어서 적용돼요.');
     return;
@@ -755,8 +789,8 @@ $('content').onclick = e => {
   if (b.dataset.action === 'show-na') { filter = NA_FILTER; render(); }
   if (b.dataset.action === 'spending-budget') openSpendingBudgetForm();
   if (b.dataset.action === 'spending-reset') { spendingFilter = SPENDING_FILTER_DEFAULT(); render(); }
-  if (b.dataset.action === 'spending-expand') { for (const c of SPENDING_CATEGORIES) spendingExpanded.add(`${key()}:${c}`); render(); }
-  if (b.dataset.action === 'spending-collapse') { for (const c of SPENDING_CATEGORIES) spendingExpanded.delete(`${key()}:${c}`); render(); }
+  if (b.dataset.action === 'spending-expand') { for (const c of itemNames()) spendingExpanded.add(`${key()}:${c}`); render(); }
+  if (b.dataset.action === 'spending-collapse') { for (const c of itemNames()) spendingExpanded.delete(`${key()}:${c}`); render(); }
   if (b.dataset.spendingEdit) openForm(b.dataset.spendingEdit, 'transactions');
   if (b.dataset.spendingAdd) openForm(null, 'transactions', { category: spendingSourceCategory[b.dataset.spendingAdd] || b.dataset.spendingAdd });
   if (b.dataset.action === 'side-move') openForm(null, 'side-move');
@@ -929,9 +963,10 @@ function validate(d) {
   if (!d.spendingBudgets || typeof d.spendingBudgets !== 'object' || Array.isArray(d.spendingBudgets)) throw Error('변동지출 예산 형식 오류');
   for (const [k, budget] of Object.entries(d.spendingBudgets)) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(k) || !budget || typeof budget !== 'object' || Array.isArray(budget)
-      || Object.keys(budget).some(c => !SPENDING_CATEGORIES.includes(c) && c !== '데이터')
       || Object.values(budget).some(v => !Number.isSafeInteger(v) || v < 0)) throw Error('변동지출 예산 금액 오류');
   }
+  if (d.spendingItems != null && (!Array.isArray(d.spendingItems) || d.spendingItems.some(i => !i || typeof i.id !== 'string'
+    || typeof i.name !== 'string' || !i.name.trim() || !Array.isArray(i.match) || !Number.isSafeInteger(i.budget) || i.budget < 0))) throw Error('세부 지출 항목 형식 오류');
   if (d.notes == null) d.notes = {};
   if (typeof d.notes !== 'object' || Array.isArray(d.notes) || Object.entries(d.notes).some(([k, v]) => !/^\d{4}-(0[1-9]|1[0-2])$/.test(k) || typeof v !== 'string' || v.length > 3000)) throw Error('월별 메모 형식 오류');
   if (d.sideMoves != null && (typeof d.sideMoves !== 'object' || Array.isArray(d.sideMoves) || Object.entries(d.sideMoves).some(([k, v]) => !/^\d{4}-(0[1-9]|1[0-2])$/.test(k) || !v || typeof v !== 'object' || Array.isArray(v) || Object.values(v).some(n => !Number.isFinite(n) || n < 0)))) throw Error('부수입 옮기기 형식 오류');

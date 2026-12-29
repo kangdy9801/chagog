@@ -123,7 +123,8 @@
     const state = window.ChagogSync.state();
     if (!state.ready || state.dirty || state.conflict) return say('저장 상태를 먼저 확인해 주세요. 아무것도 지우지 않았어요.');
     if (JSON.stringify(window.LedgerApp.snapshot()) !== backedUp) { reset(); return say('백업 이후 내용이 바뀌었어요. 백업을 다시 받아 주세요.'); }
-    window.LedgerApp.replace({ ...window.LedgerApp.empty(), cycleDay: JSON.parse(backedUp).cycleDay });
+    const { cycleDay, spendingItems } = JSON.parse(backedUp); // 화면 설정과 세부 지출 항목 이름은 유지
+    window.LedgerApp.replace({ ...window.LedgerApp.empty(), cycleDay, ...(spendingItems && { spendingItems }) });
     window.CloudLedger.save();
     say('삭제 내용을 저장하는 중…');
     await window.ChagogSync.flush();
